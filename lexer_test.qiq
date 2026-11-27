@@ -1,0 +1,82 @@
+import Test from "std/testing";
+import tokenize, Token, TokenKind, split_top_level, rename_variable, uses_variable from "./lexer";
+import TemplateError from "./errors";
+
+// The tokens as "kind:value" strings, without empty text.
+function describe(string source): string[] {
+    string[] out = [];
+    foreach (tokenize(source, "t.wisp") as token) {
+        if (token->kind == TokenKind::Text && token->value == "") {
+            continue;
+        }
+        array_push(out, token->kind->name + ":" + token->value);
+    }
+    return out;
+}
+
+function test_splits_text_output_tags_and_comments(Test t): void {
+    t->equal(describe("a {{ x }} b {% if y %}c{# note #}"), ["Text:a ", "Output:x", "Text: b ", "Tag:if y", "Text:c", "Comment:note"]);
+}
+
+function test_closing_delimiters_inside_code_are_ignored(Test t): void {
+    t->equal(describe(`{{ "}}" + x }}`), [`Output:"}}" + x`]);
+    t->equal(describe(`{{ {"a" => {"b" => 1}} }}`), [`Output:{"a" => {"b" => 1}}`]);
+    t->equal(describe(`{% if s == "%}" %}`), [`Tag:if s == "%}"`]);
+    t->equal(describe(`{{ f"{m["k"]}}" }}`), [`Output:f"{m["k"]}}"`]);
+}
+
+function test_lone_brace_is_text(Test t): void {
+    t->equal(describe("a { b } c"), ["Text:a { b } c"]);
+}
+
+function test_dash_trims_whitespace(Test t): void {
+    t->equal(describe("a  {{- x -}}  b"), ["Text:a", "Output:x", "Text:b"]);
+    t->equal(describe("a\n  {%- if y %}"), ["Text:a", "Tag:if y"]);
+}
+
+function test_tag_alone_on_its_line_takes_the_line(Test t): void {
+    t->equal(describe("<ul>\n  {% for x in xs %}\n  <li>\n  {% endfor %}\n</ul>"), ["Text:<ul>\n", "Tag:for x in xs", "Text:  <li>\n", "Tag:endfor", "Text:</ul>"]);
+}
+
+function test_tag_sharing_a_line_keeps_whitespace(Test t): void {
+    t->equal(describe("<p>{% if x %}\n"), ["Text:<p>", "Tag:if x", "Text:\n"]);
+    t->equal(describe("  {{ x }}\n"), ["Text:  ", "Output:x", "Text:\n"]);
+}
+
+function test_standalone_tag_records_indent(Test t): void {
+    Token[] tokens = tokenize("<nav>\n    {% include \"a.wisp\" %}\n</nav>", "t.wisp");
+    t->equal(tokens[1]->indent, "    ");
+}
+
+function test_raw_keeps_delimiters(Test t): void {
+    t->equal(describe("{% raw %}{{ x }} {% if %}{% endraw %}"), ["Tag:raw", "Text:{{ x }} {% if %}", "Tag:endraw"]);
+}
+
+function test_lines(Test t): void {
+    Token[] tokens = tokenize("a\nb\n{{ x }}\n{% if\ny %}{{ z }}", "t.wisp");
+    t->equal(tokens[1]->line, 3);
+    t->equal(tokens[3]->line, 4);
+    t->equal(tokens[4]->line, 5);
+}
+
+function test_unclosed_delimiters(Test t): void {
+    t->throws(fn() => tokenize("a {{ x", "t.wisp"), "TemplateError");
+    t->throws(fn() => tokenize("{% if x }}", "t.wisp"), "TemplateError");
+    t->throws(fn() => tokenize("{# note", "t.wisp"), "TemplateError");
+    t->throws(fn() => tokenize("{% raw %}x", "t.wisp"), "TemplateError");
+    try {
+        tokenize("a\n\n{{ x", "t.wisp");
+    } catch (TemplateError e) {
+        t->equal(e->getMessage(), "t.wisp:3: unclosed {{");
+    }
+}
+
+function test_split_top_level(Test t): void {
+    t->equal(split_top_level(`a || b | upper | join(", ") | f("|")`, '|'), [`a || b `, ` upper `, ` join(", ") `, ` f("|")`]);
+}
+
+function test_rename_variable(Test t): void {
+    t->equal(rename_variable(`loop->index + x->loop + "loop" + loops`, "loop", "L"), `L->index + x->loop + "loop" + loops`);
+    t->isTrue(uses_variable("loop->first", "loop"));
+    t->isFalse(uses_variable("item->loop", "loop"));
+}

@@ -1,0 +1,71 @@
+// The wisp command: compiles templates into qiq code.
+//
+//   wisp build [dir]   compile every .wisp file under dir (default: templates)
+//   wisp watch [dir]   build, then rebuild whenever a template changes
+
+import build, template_mtimes, BuildResult from "../wisp";
+import argv, exit from "std/os";
+import File, is_dir from "std/file";
+import usleep from "std/time";
+
+function usage(): string {
+    return `wisp compiles templates into qiq code.
+
+Usage:
+  wisp build [dir]   compile every .wisp file under dir (default: templates)
+  wisp watch [dir]   build, then rebuild whenever a template changes
+  wisp version       print the version
+  wisp help          show this help`;
+}
+
+function report(BuildResult result): void {
+    foreach (result->written as path) {
+        print("wrote " + path);
+    }
+    File stderr = File::stderr();
+    foreach (result->errors as message) {
+        stderr->write(message + "\n");
+    }
+    int failed = len(result->errors);
+    if (failed > 0) {
+        stderr->write(f"wisp: {failed} error(s)\n");
+    } else if (len(result->written) == 0) {
+        print(f"{result->templates} template(s) up to date");
+    }
+}
+
+function watch(string root): void {
+    map[string, int] seen = {};
+    while (true) {
+        map[string, int] now = template_mtimes(root);
+        if (now != seen) {
+            seen = now;
+            report(build(root));
+        }
+        usleep(300000);
+    }
+}
+
+string[] args = argv();
+string command = len(args) > 1 ? args[1] : "help";
+string root = len(args) > 2 ? args[2] : "templates";
+
+if (command == "build") {
+    BuildResult result = build(root);
+    report(result);
+    exit(result->ok() ? 0 : 1);
+} else if (command == "watch") {
+    if (!is_dir(root)) {
+        File::stderr()->write(root + ": not a directory\n");
+        exit(1);
+    }
+    print("watching " + root + " (Ctrl-C to stop)");
+    watch(root);
+} else if (command == "version") {
+    print("wisp 0.1.0");
+} else if (command == "help" || command == "-h" || command == "--help") {
+    print(usage());
+} else {
+    File::stderr()->write("wisp: unknown command \"" + command + "\"\n\n" + usage() + "\n");
+    exit(2);
+}

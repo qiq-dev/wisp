@@ -1,0 +1,21 @@
+// Builds the example blog's templates, runs the program, and compares the
+// HTML with blog.expected.html. This needs the qiq compiler: set QIQ to its
+// path if `qiq` isn't on PATH.
+
+import Test from "std/testing";
+import build, BuildResult from "../wisp";
+import exec, getenv, ProcessResult from "std/os";
+import file_get_contents from "std/file";
+
+function test_example_blog_renders(Test t): void {
+    BuildResult result = build("../examples/blog/templates");
+    t->equal(implode("\n", result->errors), "");
+    string qiq = getenv("QIQ") ?? "qiq";
+    try {
+        ProcessResult run = exec([qiq, "run", "main.qiq", "print"], cwd: "../examples/blog");
+        t->equal(run->stderr, "");
+        t->equal(run->stdout, file_get_contents("blog.expected.html"));
+    } catch (ProcessException e) {
+        t->skip("can't run " + qiq + " (set QIQ to the qiq compiler): " + e->getMessage());
+    }
+}

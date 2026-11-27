@@ -1,0 +1,490 @@
+// Turns a template's tokens into a tree of nodes.
+//
+// A template may start with header tags, before any other content:
+//   {% params User user, Post[] posts %}   the render function's parameters
+//   {% import User from "../models/user" %} a qiq import for the generated file
+//   {% extends "layout.wisp" with (title) %} render inside a layout
+//
+// Expressions and conditions are qiq code, kept as text: the generated file
+// contains them as written, and the qiq compiler checks them.
+
+import Token, TokenKind, is_identifier, is_ident_char, split_top_level, chars from "./lexer";
+import TemplateError from "./errors";
+import path_clean, path_join, dirname from "std/file";
+
+class Node {
+    function __construct(public int line) {}
+}
+
+class TextNode extends Node {
+    function __construct(int line, public string text) {
+        parent::__construct(line);
+    }
+}
+
+class Filter {
+    // args is the text between the parentheses, or "".
+    function __construct(public string name, public string args) {}
+}
+
+class OutputNode extends Node {
+    function __construct(int line, public string expression, public Filter[] filters) {
+        parent::__construct(line);
+    }
+}
+
+class IfBranch {
+    function __construct(public int line, public string condition, public Node[] body) {}
+}
+
+class IfNode extends Node {
+    public IfBranch[] branches = [];
+    public Node[] elseBody = null;
+
+    function __construct(int line) {
+        parent::__construct(line);
+    }
+}
+
+class ForNode extends Node {
+    public Node[] body = [];
+    public Node[] elseBody = null;
+
+    // key is null for {% for value in items %}.
+    function __construct(int line, public string key, public string value, public string items) {
+        parent::__construct(line);
+    }
+}
+
+class SetNode extends Node {
+    // target is "name" or "type name".
+    function __construct(int line, public string target, public string expression) {
+        parent::__construct(line);
+    }
+}
+
+class IncludeNode extends Node {
+    // path is the included template's path from the template root. indent is
+    // the whitespace before an include alone on its line, which is added to
+    // each line of the included output.
+    function __construct(int line, public string path, public string args, public string indent = "") {
+        parent::__construct(line);
+    }
+}
+
+class BlockNode extends Node {
+    public Node[] body = [];
+
+    function __construct(int line, public string name) {
+        parent::__construct(line);
+    }
+}
+
+class Template {
+    public string params = "";
+    public string[] imports = [];
+    // The parent template's path from the template root, or null.
+    public string extendsPath = null;
+    public string extendsArgs = "";
+    public int extendsLine = 0;
+    public Node[] body = [];
+    public string[] blockNames = [];
+    // Paths of the templates this one includes, from the template root.
+    public string[] includes = [];
+    public int[] includeLines = [];
+
+    // file is the template's path from the template root: "users/show.wisp".
+    function __construct(public string file) {}
+
+    function hasBlocks(): bool {
+        return len(this->blockNames) > 0;
+    }
+}
+
+// The first word of a tag's content, such as "if" in "if x > 1".
+function tag_keyword(string content): string {
+    int i = 0;
+    foreach (content as c) {
+        if (!is_ident_char(c)) {
+            break;
+        }
+        i++;
+    }
+    return substr(content, 0, i);
+}
+
+function tag_rest(string content): string {
+    return trim(substr(content, len(tag_keyword(content))));
+}
+
+// A template path in an include or extends tag, from the template root.
+// Paths starting with ./ or ../ are relative to the including template.
+function resolve_template_path(string from, string path): string {
+    if (str_starts_with(path, "./") || str_starts_with(path, "../")) {
+        return path_clean(path_join(dirname(from), path));
+    }
+    return path_clean(path);
+}
+
+class PathAndArgs {
+    function __construct(public string path, public string args) {}
+}
+
+class Parser {
+    private Token[] tokens;
+    private int pos = 0;
+    private Template template;
+    // How many {% if %} and {% for %} bodies enclose the current position.
+    private int controlDepth = 0;
+
+    function __construct(Token[] tokens, string file) {
+        this->tokens = tokens;
+        this->template = new Template(file);
+    }
+
+    private function fail(int line, string message): void {
+        throw new TemplateError(this->template->file, line, message);
+    }
+
+    function parse(): Template {
+        this->parseHeader();
+        Node[] body = this->parseBody([]);
+        if (this->pos < len(this->tokens)) {
+            Token stray = this->tokens[this->pos];
+            this->fail(stray->line, "unexpected {% " + tag_keyword(stray->value) + " %}");
+        }
+        if (this->template->extendsPath != null) {
+            Node[] blocks = [];
+            foreach (body as node) {
+                if (node instanceof BlockNode block) {
+                    array_push(blocks, block);
+                } else if (node instanceof TextNode text && trim(text->text) == "") {
+                    // Whitespace between blocks.
+                } else {
+                    this->fail(node->line, "a template that extends another can only contain {% block %} tags at the top level");
+                }
+            }
+            body = blocks;
+        }
+        this->template->body = body;
+        return this->template;
+    }
+
+    private function isHeaderTag(Token token): bool {
+        if (token->kind != TokenKind::Tag) {
+            return false;
+        }
+        string keyword = tag_keyword(token->value);
+        return keyword == "params" || keyword == "import" || keyword == "extends";
+    }
+
+    private function parseHeader(): void {
+        Template t = this->template;
+        while (this->pos < len(this->tokens)) {
+            Token token = this->tokens[this->pos];
+            if (token->kind == TokenKind::Comment) {
+                this->pos++;
+                continue;
+            }
+            if (token->kind == TokenKind::Text && trim(token->value) == "") {
+                // Whitespace before a header tag isn't output.
+                if (this->pos + 1 < len(this->tokens) && this->isHeaderTag(this->tokens[this->pos + 1])) {
+                    this->pos++;
+                    continue;
+                }
+                return;
+            }
+            if (!this->isHeaderTag(token)) {
+                return;
+            }
+            string keyword = tag_keyword(token->value);
+            string rest = tag_rest(token->value);
+            if (keyword == "params") {
+                if (t->params != "") {
+                    this->fail(token->line, "a template can have only one {% params %}");
+                }
+                if (rest == "") {
+                    this->fail(token->line, "{% params %} needs a parameter list, such as {% params User user, Post[] posts %}");
+                }
+                t->params = rest;
+            } else if (keyword == "import") {
+                if (rest == "") {
+                    this->fail(token->line, "{% import %} needs names and a path, such as {% import User from \"../models/user\" %}");
+                }
+                array_push(t->imports, "import " + rest + ";");
+            } else {
+                if (t->extendsPath != null) {
+                    this->fail(token->line, "a template can extend only one other");
+                }
+                PathAndArgs target = this->parsePathAndArgs(token, "extends");
+                t->extendsPath = resolve_template_path(t->file, target->path);
+                t->extendsArgs = target->args;
+                t->extendsLine = token->line;
+            }
+            this->pos++;
+        }
+    }
+
+    // Parses nodes until the end, or until a tag whose keyword is in `ends`,
+    // which is left for the caller.
+    private function parseBody(string[] ends): Node[] {
+        Node[] nodes = [];
+        while (this->pos < len(this->tokens)) {
+            Token token = this->tokens[this->pos];
+            if (token->kind == TokenKind::Text) {
+                if (token->value != "") {
+                    array_push(nodes, new TextNode(token->line, token->value));
+                }
+                this->pos++;
+                continue;
+            }
+            if (token->kind == TokenKind::Comment) {
+                this->pos++;
+                continue;
+            }
+            if (token->kind == TokenKind::Output) {
+                array_push(nodes, this->parseOutput(token));
+                this->pos++;
+                continue;
+            }
+            string keyword = tag_keyword(token->value);
+            if (in_array(keyword, ends)) {
+                return nodes;
+            }
+            if (keyword == "if") {
+                array_push(nodes, this->parseIf(token));
+            } else if (keyword == "for") {
+                array_push(nodes, this->parseFor(token));
+            } else if (keyword == "set") {
+                array_push(nodes, this->parseSet(token));
+                this->pos++;
+            } else if (keyword == "include") {
+                PathAndArgs target = this->parsePathAndArgs(token, "include");
+                string path = resolve_template_path(this->template->file, target->path);
+                array_push(this->template->includes, path);
+                array_push(this->template->includeLines, token->line);
+                array_push(nodes, new IncludeNode(token->line, path, target->args, token->indent));
+                this->pos++;
+            } else if (keyword == "block") {
+                array_push(nodes, this->parseBlock(token));
+            } else if (keyword == "raw" || keyword == "endraw") {
+                this->pos++;
+            } else if (keyword == "params" || keyword == "import" || keyword == "extends") {
+                this->fail(token->line, "{% " + keyword + " %} must come before the rest of the template");
+            } else if (in_array(keyword, ["elseif", "else", "endif", "endfor", "endblock"])) {
+                this->fail(token->line, "unexpected {% " + keyword + " %}");
+            } else if (keyword == "") {
+                this->fail(token->line, "empty tag {% %}");
+            } else {
+                this->fail(token->line, "unknown tag {% " + keyword + " %}");
+            }
+        }
+        return nodes;
+    }
+
+    private function parseOutput(Token token): OutputNode {
+        string[] parts = split_top_level(token->value, '|');
+        string expression = trim(parts[0]);
+        if (expression == "") {
+            this->fail(token->line, "empty {{ }}");
+        }
+        Filter[] filters = [];
+        int i = 1;
+        while (i < len(parts)) {
+            array_push(filters, this->parseFilter(token->line, trim(parts[i])));
+            i++;
+        }
+        return new OutputNode(token->line, expression, filters);
+    }
+
+    private function parseFilter(int line, string text): Filter {
+        string name = tag_keyword(text);
+        string rest = trim(substr(text, len(name)));
+        if (!is_identifier(name)) {
+            this->fail(line, "expected a filter name after |, found \"" + text + "\"");
+        }
+        if (rest == "") {
+            return new Filter(name, "");
+        }
+        if (!str_starts_with(rest, "(") || !str_ends_with(rest, ")")) {
+            this->fail(line, "filter " + name + ": expected arguments in parentheses, found \"" + rest + "\"");
+        }
+        return new Filter(name, trim(substr(rest, 1, len(rest) - 2)));
+    }
+
+    // Parses the body of a tag that ends with one of `ends`, failing with a
+    // message about `opening` if the template ends first.
+    private function parseNested(string[] ends, Token opening, string name): Node[] {
+        this->controlDepth++;
+        Node[] body = this->parseBody(ends);
+        this->controlDepth--;
+        if (this->pos >= len(this->tokens)) {
+            this->fail(opening->line, "unclosed {% " + name + " %}: expected {% " + ends[len(ends) - 1] + " %}");
+        }
+        return body;
+    }
+
+    private function parseIf(Token opening): IfNode {
+        IfNode node = new IfNode(opening->line);
+        string condition = tag_rest(opening->value);
+        int line = opening->line;
+        while (true) {
+            if (condition == "") {
+                this->fail(line, "{% if %} needs a condition");
+            }
+            this->pos++;
+            Node[] body = this->parseNested(["elseif", "else", "endif"], opening, "if");
+            array_push(node->branches, new IfBranch(line, condition, body));
+            Token token = this->tokens[this->pos];
+            string keyword = tag_keyword(token->value);
+            string rest = tag_rest(token->value);
+            line = token->line;
+            if (keyword == "else" && tag_keyword(rest) == "if") {
+                keyword = "elseif";
+                rest = tag_rest(rest);
+            }
+            if (keyword == "elseif") {
+                condition = rest;
+                continue;
+            }
+            if (keyword == "else") {
+                this->pos++;
+                node->elseBody = this->parseNested(["endif"], opening, "if");
+            }
+            this->pos++;
+            return node;
+        }
+    }
+
+    private function parseFor(Token opening): ForNode {
+        string rest = tag_rest(opening->value);
+        int at = strpos(rest, " in ");
+        if (at < 0) {
+            this->fail(opening->line, "expected {% for item in items %} or {% for key, value in items %}");
+        }
+        string[] names = explode(",", substr(rest, 0, at));
+        string items = trim(substr(rest, at + 4));
+        string key = null;
+        string value = null;
+        if (len(names) == 1) {
+            value = trim(names[0]);
+        } else if (len(names) == 2) {
+            key = trim(names[0]);
+            value = trim(names[1]);
+        } else {
+            this->fail(opening->line, "{% for %} takes one or two names before \"in\"");
+        }
+        foreach ([key ?? "key", value] as name) {
+            if (!is_identifier(name)) {
+                this->fail(opening->line, "{% for %}: \"" + name + "\" isn't a variable name");
+            }
+        }
+        if (items == "") {
+            this->fail(opening->line, "{% for %} needs something to loop over after \"in\"");
+        }
+        ForNode node = new ForNode(opening->line, key, value, items);
+        this->pos++;
+        node->body = this->parseNested(["else", "endfor"], opening, "for");
+        if (tag_keyword(this->tokens[this->pos]->value) == "else") {
+            this->pos++;
+            node->elseBody = this->parseNested(["endfor"], opening, "for");
+        }
+        this->pos++;
+        return node;
+    }
+
+    private function parseSet(Token token): SetNode {
+        string rest = tag_rest(token->value);
+        int at = assignment_index(rest);
+        if (at < 0) {
+            this->fail(token->line, "expected {% set name = value %}");
+        }
+        string target = trim(substr(rest, 0, at));
+        string expression = trim(substr(rest, at + 1));
+        string[] words = explode(" ", target);
+        if (!is_identifier(words[len(words) - 1]) || expression == "") {
+            this->fail(token->line, "expected {% set name = value %}");
+        }
+        return new SetNode(token->line, target, expression);
+    }
+
+    private function parseBlock(Token opening): BlockNode {
+        string name = tag_rest(opening->value);
+        if (!is_identifier(name)) {
+            this->fail(opening->line, "{% block %} needs a name, such as {% block content %}");
+        }
+        if (this->controlDepth > 0) {
+            this->fail(opening->line, "{% block " + name + " %} can't be inside {% if %} or {% for %}");
+        }
+        if (in_array(name, this->template->blockNames)) {
+            this->fail(opening->line, "block \"" + name + "\" is defined twice");
+        }
+        array_push(this->template->blockNames, name);
+        BlockNode node = new BlockNode(opening->line, name);
+        this->pos++;
+        node->body = this->parseBody(["endblock"]);
+        if (this->pos >= len(this->tokens)) {
+            this->fail(opening->line, "unclosed {% block " + name + " %}: expected {% endblock %}");
+        }
+        string closing = tag_rest(this->tokens[this->pos]->value);
+        if (closing != "" && closing != name) {
+            this->fail(this->tokens[this->pos]->line, "{% endblock " + closing + " %} closes {% block " + name + " %}");
+        }
+        this->pos++;
+        return node;
+    }
+
+    // `"path"` or `"path" with (args)`.
+    private function parsePathAndArgs(Token token, string keyword): PathAndArgs {
+        string rest = tag_rest(token->value);
+        string usage = "expected {% " + keyword + " \"file.wisp\" %} or {% " + keyword + " \"file.wisp\" with (arguments) %}";
+        if (!str_starts_with(rest, "\"")) {
+            this->fail(token->line, usage);
+        }
+        int close = strpos(rest, "\"", 1);
+        if (close < 0) {
+            this->fail(token->line, usage);
+        }
+        string path = substr(rest, 1, close - 1);
+        string after = trim(substr(rest, close + 1));
+        string args = "";
+        if (after != "") {
+            if (tag_keyword(after) != "with") {
+                this->fail(token->line, usage);
+            }
+            string list = tag_rest(after);
+            if (!str_starts_with(list, "(") || !str_ends_with(list, ")")) {
+                this->fail(token->line, usage);
+            }
+            args = trim(substr(list, 1, len(list) - 2));
+        }
+        if (path == "") {
+            this->fail(token->line, usage);
+        }
+        return new PathAndArgs(path, args);
+    }
+}
+
+// The index of the "=" in "name = value", skipping ==, !=, <=, >= and =>,
+// or -1.
+function assignment_index(string text): int {
+    char[] cs = chars(text);
+    int n = len(cs);
+    int i = 0;
+    while (i < n) {
+        if (cs[i] == '=') {
+            bool comparison = (i + 1 < n && (cs[i + 1] == '=' || cs[i + 1] == '>')) || (i > 0 && (cs[i - 1] == '!' || cs[i - 1] == '<' || cs[i - 1] == '>' || cs[i - 1] == '='));
+            if (!comparison) {
+                return i;
+            }
+            i++;
+        }
+        i++;
+    }
+    return -1;
+}
+
+function parse(Token[] tokens, string file): Template {
+    Parser parser = new Parser(tokens, file);
+    return parser->parse();
+}

@@ -1,0 +1,5 @@
+# The example's generated templates (wisp build examples/blog/templates)
+/examples/blog/templates/**/*.qiq
+/examples/blog/templates/*.qiq
+# Built binaries
+/wisp

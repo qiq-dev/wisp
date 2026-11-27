@@ -1,0 +1,451 @@
+// Splits a template into tokens: text, output ({{ ... }}), tags ({% ... %})
+// and comments ({# ... #}), then applies whitespace control:
+//
+//   - A "-" inside a delimiter trims the whitespace on that side:
+//     {{- name -}}, {%- if x -%}, {#- note -#}.
+//   - A tag or comment alone on its line takes the whole line with it,
+//     including the newline, so block tags don't leave blank lines behind.
+//
+// The code inside delimiters is qiq, so the scanner knows qiq's string, char
+// and raw-string literals, and brackets: "}}" inside a string or a map
+// literal doesn't end an output tag.
+
+import TemplateError from "./errors";
+
+enum TokenKind {
+    case Text;
+    case Output;
+    case Tag;
+    case Comment;
+}
+
+class Token {
+    public bool trimBefore = false;
+    public bool trimAfter = false;
+    // For text: whether it begins at the start of a line.
+    public bool startsLine = false;
+    // For a tag alone on its line: the whitespace before it.
+    public string indent = "";
+
+    function __construct(public TokenKind kind, public string value, public int line) {}
+}
+
+function is_ident_start(char c): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+function is_ident_char(char c): bool {
+    return is_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+function is_identifier(string text): bool {
+    if (text == "") {
+        return false;
+    }
+    bool first = true;
+    foreach (text as c) {
+        if (first ? !is_ident_start(c) : !is_ident_char(c)) {
+            return false;
+        }
+        first = false;
+    }
+    return true;
+}
+
+function chars(string text): char[] {
+    char[] result = [];
+    foreach (text as c) {
+        array_push(result, c);
+    }
+    return result;
+}
+
+// The index just past the string, char or raw-string literal whose opening
+// quote is at `i`, or -1 if it isn't closed. f-strings may contain {code}
+// with literals of its own.
+function skip_literal(char[] cs, int i): int {
+    char quote = cs[i];
+    bool fstring = quote == '"' && i > 0 && cs[i - 1] == 'f' && (i < 2 || !is_ident_char(cs[i - 2]));
+    int n = len(cs);
+    int j = i + 1;
+    while (j < n) {
+        char c = cs[j];
+        if (c == '\\' && quote != '`') {
+            j += 2;
+            continue;
+        }
+        if (c == quote) {
+            return j + 1;
+        }
+        if (fstring && c == '{') {
+            if (j + 1 < n && cs[j + 1] == '{') {
+                j += 2;
+                continue;
+            }
+            j = find_code_end(cs, j + 1, '}', ' ');
+            if (j < 0) {
+                return -1;
+            }
+        }
+        j++;
+    }
+    return -1;
+}
+
+// Scans qiq code from `i` for the first `close` character (followed by
+// `then`, unless `then` is ' ') outside literals and brackets. Returns its
+// index, or -1.
+function find_code_end(char[] cs, int i, char close, char then): int {
+    int depth = 0;
+    int n = len(cs);
+    int j = i;
+    while (j < n) {
+        char c = cs[j];
+        if (c == '"' || c == '\'' || c == '`') {
+            j = skip_literal(cs, j);
+            if (j < 0) {
+                return -1;
+            }
+            continue;
+        }
+        if (depth == 0 && c == close && (then == ' ' || (j + 1 < n && cs[j + 1] == then))) {
+            return j;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+        }
+        j++;
+    }
+    return -1;
+}
+
+// Splits qiq code at each top-level `separator` (outside literals and
+// brackets). For '|', "||" and "|=" are operators, not separators.
+function split_top_level(string code, char separator): string[] {
+    char[] cs = chars(code);
+    int n = len(cs);
+    string[] parts = [];
+    int depth = 0;
+    int start = 0;
+    int j = 0;
+    while (j < n) {
+        char c = cs[j];
+        if (c == '"' || c == '\'' || c == '`') {
+            j = skip_literal(cs, j);
+            if (j < 0) {
+                break;
+            }
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if (c == ')' || c == ']' || c == '}') {
+            depth--;
+        } else if (depth == 0 && c == separator) {
+            if (separator == '|' && j + 1 < n && (cs[j + 1] == '|' || cs[j + 1] == '=')) {
+                j += 2;
+                continue;
+            }
+            array_push(parts, substr(code, start, j - start));
+            start = j + 1;
+        }
+        j++;
+    }
+    array_push(parts, substr(code, start));
+    return parts;
+}
+
+// Replaces the identifier `name` with `replacement` wherever it appears in
+// qiq code as a variable: not inside literals, and not after -> or ::.
+function rename_variable(string code, string name, string replacement): string {
+    char[] cs = chars(code);
+    int n = len(cs);
+    string[] out = [];
+    int start = 0;
+    int j = 0;
+    while (j < n) {
+        char c = cs[j];
+        if (c == '"' || c == '\'' || c == '`') {
+            int end = skip_literal(cs, j);
+            j = end < 0 ? n : end;
+            continue;
+        }
+        if (is_ident_char(c)) {
+            int wordStart = j;
+            while (j < n && is_ident_char(cs[j])) {
+                j++;
+            }
+            if (is_ident_start(c) && substr(code, wordStart, j - wordStart) == name && !after_member_operator(cs, wordStart)) {
+                array_push(out, substr(code, start, wordStart - start));
+                array_push(out, replacement);
+                start = j;
+            }
+            continue;
+        }
+        j++;
+    }
+    array_push(out, substr(code, start));
+    return implode("", out);
+}
+
+// Whether `name` occurs in qiq code as a variable (see rename_variable).
+function uses_variable(string code, string name): bool {
+    return rename_variable(code, name, "\n") != code;
+}
+
+function after_member_operator(char[] cs, int i): bool {
+    int j = i - 1;
+    while (j >= 0 && (cs[j] == ' ' || cs[j] == '\t' || cs[j] == '\n')) {
+        j--;
+    }
+    if (j < 1) {
+        return false;
+    }
+    return (cs[j - 1] == '-' && cs[j] == '>') || (cs[j - 1] == ':' && cs[j] == ':');
+}
+
+function count_newlines(char[] cs, int from, int to): int {
+    int count = 0;
+    int j = from;
+    while (j < to) {
+        if (cs[j] == '\n') {
+            count++;
+        }
+        j++;
+    }
+    return count;
+}
+
+function tokenize(string source, string file): Token[] {
+    char[] cs = chars(source);
+    int n = len(cs);
+    Token[] tokens = [];
+    int i = 0;
+    int line = 1;
+    int textStart = 0;
+    int textLine = 1;
+    while (i < n) {
+        char c = cs[i];
+        if (c != '{' || i + 1 >= n || (cs[i + 1] != '{' && cs[i + 1] != '%' && cs[i + 1] != '#')) {
+            if (c == '\n') {
+                line++;
+            }
+            i++;
+            continue;
+        }
+        if (i > textStart) {
+            array_push(tokens, new Token(TokenKind::Text, substr(source, textStart, i - textStart), textLine));
+        }
+        char open = cs[i + 1];
+        int start = i + 2;
+        bool trimBefore = start < n && cs[start] == '-';
+        if (trimBefore) {
+            start++;
+        }
+        int end = -1;
+        TokenKind kind = TokenKind::Text;
+        if (open == '#') {
+            kind = TokenKind::Comment;
+            end = find_comment_end(cs, start);
+        } else if (open == '{') {
+            kind = TokenKind::Output;
+            end = find_code_end(cs, start, '}', '}');
+        } else {
+            kind = TokenKind::Tag;
+            end = find_code_end(cs, start, '%', '}');
+        }
+        if (end < 0) {
+            string delimiter = open == '#' ? "{#" : (open == '{' ? "{{" : "{%");
+            throw new TemplateError(file, line, "unclosed " + delimiter);
+        }
+        int contentEnd = end;
+        bool trimAfter = contentEnd > start && cs[contentEnd - 1] == '-';
+        if (trimAfter) {
+            contentEnd--;
+        }
+        Token token = new Token(kind, trim(substr(source, start, contentEnd - start)), line);
+        token->trimBefore = trimBefore;
+        token->trimAfter = trimAfter;
+        array_push(tokens, token);
+        line += count_newlines(cs, i, end + 2);
+        i = end + 2;
+        if (kind == TokenKind::Tag && token->value == "raw") {
+            i = read_raw(source, cs, i, file, token->line, tokens);
+            line = 1 + count_newlines(cs, 0, i);
+        }
+        textStart = i;
+        textLine = line;
+    }
+    if (n > textStart) {
+        array_push(tokens, new Token(TokenKind::Text, substr(source, textStart, n - textStart), textLine));
+    }
+    apply_whitespace_control(tokens);
+    return tokens;
+}
+
+function find_comment_end(char[] cs, int start): int {
+    int j = start;
+    while (j + 1 < len(cs)) {
+        if (cs[j] == '#' && cs[j + 1] == '}') {
+            return j;
+        }
+        j++;
+    }
+    return -1;
+}
+
+// Reads the text after {% raw %} up to {% endraw %} as one text token, and
+// adds the endraw tag. Returns the index just past the endraw tag.
+function read_raw(string source, char[] cs, int from, string file, int rawLine, Token[] tokens): int {
+    int n = len(cs);
+    int j = from;
+    while (j + 1 < n) {
+        if (cs[j] == '{' && cs[j + 1] == '%') {
+            int end = find_code_end(cs, j + 2, '%', '}');
+            if (end < 0) {
+                break;
+            }
+            int start = j + 2;
+            bool trimBefore = cs[start] == '-';
+            if (trimBefore) {
+                start++;
+            }
+            bool trimAfter = end > start && cs[end - 1] == '-';
+            int contentEnd = trimAfter ? end - 1 : end;
+            if (trim(substr(source, start, contentEnd - start)) == "endraw") {
+                if (j > from) {
+                    array_push(tokens, new Token(TokenKind::Text, substr(source, from, j - from), 1 + count_newlines(cs, 0, from)));
+                }
+                Token endraw = new Token(TokenKind::Tag, "endraw", 1 + count_newlines(cs, 0, j));
+                endraw->trimBefore = trimBefore;
+                endraw->trimAfter = trimAfter;
+                array_push(tokens, endraw);
+                return end + 2;
+            }
+            j = end + 2;
+            continue;
+        }
+        j++;
+    }
+    throw new TemplateError(file, rawLine, "unclosed {% raw %}: expected {% endraw %}");
+}
+
+function is_blank(string text): bool {
+    foreach (text as c) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
+function ltrim_space(string text): string {
+    int i = 0;
+    foreach (text as c) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            break;
+        }
+        i++;
+    }
+    return substr(text, i);
+}
+
+function rtrim_space(string text): string {
+    char[] cs = chars(text);
+    int end = len(cs);
+    while (end > 0 && (cs[end - 1] == ' ' || cs[end - 1] == '\t' || cs[end - 1] == '\r' || cs[end - 1] == '\n')) {
+        end--;
+    }
+    return substr(text, 0, end);
+}
+
+// The index of the last '\n' in text, or -1.
+function last_newline(string text): int {
+    int found = -1;
+    int i = 0;
+    foreach (text as c) {
+        if (c == '\n') {
+            found = i;
+        }
+        i++;
+    }
+    return found;
+}
+
+function apply_whitespace_control(Token[] tokens): void {
+    int count = len(tokens);
+    if (count > 0 && tokens[0]->kind == TokenKind::Text) {
+        tokens[0]->startsLine = true;
+    }
+    // Explicit trimming with "-".
+    int k = 0;
+    while (k < count) {
+        Token token = tokens[k];
+        if (token->kind != TokenKind::Text) {
+            if (token->trimBefore && k > 0 && tokens[k - 1]->kind == TokenKind::Text) {
+                tokens[k - 1]->value = rtrim_space(tokens[k - 1]->value);
+            }
+            if (token->trimAfter && k + 1 < count && tokens[k + 1]->kind == TokenKind::Text) {
+                tokens[k + 1]->value = ltrim_space(tokens[k + 1]->value);
+            }
+        }
+        k++;
+    }
+    // Tags and comments alone on their line.
+    k = 0;
+    while (k < count) {
+        Token token = tokens[k];
+        k++;
+        if (token->kind != TokenKind::Tag && token->kind != TokenKind::Comment) {
+            continue;
+        }
+        int index = k - 1;
+        Token previous = index > 0 ? tokens[index - 1] : null;
+        Token next = index + 1 < count ? tokens[index + 1] : null;
+        // Only a tag between two texts (or the file's start or end) can
+        // stand alone on its line.
+        if (previous != null && previous->kind != TokenKind::Text) {
+            continue;
+        }
+        if (next != null && next->kind != TokenKind::Text) {
+            continue;
+        }
+        string tail = "";
+        if (previous != null) {
+            int newline = last_newline(previous->value);
+            if (newline < 0 && !previous->startsLine) {
+                continue;
+            }
+            tail = substr(previous->value, newline + 1);
+            if (!is_blank(tail)) {
+                continue;
+            }
+        }
+        int headLength = 0;
+        if (next != null) {
+            int newline = strpos(next->value, "\n");
+            if (newline < 0) {
+                if (index + 2 < count || !is_blank(next->value)) {
+                    continue;
+                }
+                headLength = len(next->value);
+            } else {
+                if (!is_blank(substr(next->value, 0, newline))) {
+                    continue;
+                }
+                headLength = newline + 1;
+                next->line++;
+            }
+        }
+        token->indent = tail;
+        if (previous != null) {
+            previous->value = substr(previous->value, 0, len(previous->value) - len(tail));
+        }
+        if (next != null) {
+            next->value = substr(next->value, headLength);
+            next->startsLine = true;
+        }
+    }
+}

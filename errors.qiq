@@ -1,0 +1,7 @@
+// A mistake in a template, reported with the template's file and line:
+// "users/show.wisp:12: unclosed {% if %}".
+class TemplateError extends Exception {
+    function __construct(public string templateFile, public int templateLine, public string reason) {
+        parent::__construct(templateFile + ":" + to_string(templateLine) + ": " + reason);
+    }
+}

@@ -1,0 +1,25 @@
+import Post, Author from "models/post";
+import render_posts_index from "templates/posts/index";
+import render_posts_show from "templates/posts/show";
+import Request, ResponseWriter, Router, http_serve from "std/net/http/server";
+import argv from "std/os";
+
+Author ada = new Author("Ada <Lovelace>", true);
+Post[] posts = [
+    new Post(1, "Hello & welcome", "First line.\nSecond <line>.", ada, ["intro", "news"]),
+    new Post(2, "Second post", "Short.", new Author("Lin"))
+];
+
+if (len(argv()) > 1 && argv()[1] == "print") {
+    print(render_posts_index(posts, "hello"));
+    print(render_posts_index([]));
+    print(render_posts_show(posts[0], {"views" => 42, "likes" => 7}));
+} else {
+    Router router = new Router();
+    router->handle("GET /", function(Request r, ResponseWriter w): void {
+        w->header("Content-Type", "text/html; charset=utf-8");
+        w->write(render_posts_index(posts, r->query("q") ?? ""));
+    });
+    print("listening on http://localhost:8080");
+    http_serve(":8080", router->handler());
+}

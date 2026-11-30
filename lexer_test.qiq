@@ -15,7 +15,8 @@ function describe(string source): string[] {
 }
 
 function test_splits_text_output_tags_and_comments(Test t): void {
-    t->equal(describe("a {{ x }} b {% if y %}c{# note #}"), ["Text:a ", "Output:x", "Text: b ", "Tag:if y", "Text:c", "Comment:note"]);
+    t->equal(describe("a {{ x }} b {% if y %}c{# note #}"),
+        ["Text:a ", "Output:x", "Text: b ", "Tag:if y", "Text:c", "Comment:note"]);
 }
 
 function test_closing_delimiters_inside_code_are_ignored(Test t): void {
@@ -35,7 +36,8 @@ function test_dash_trims_whitespace(Test t): void {
 }
 
 function test_tag_alone_on_its_line_takes_the_line(Test t): void {
-    t->equal(describe("<ul>\n  {% for x in xs %}\n  <li>\n  {% endfor %}\n</ul>"), ["Text:<ul>\n", "Tag:for x in xs", "Text:  <li>\n", "Tag:endfor", "Text:</ul>"]);
+    t->equal(describe("<ul>\n  {% for x in xs %}\n  <li>\n  {% endfor %}\n</ul>"),
+        ["Text:<ul>\n", "Tag:for x in xs", "Text:  <li>\n", "Tag:endfor", "Text:</ul>"]);
 }
 
 function test_tag_sharing_a_line_keeps_whitespace(Test t): void {
@@ -72,11 +74,13 @@ function test_unclosed_delimiters(Test t): void {
 }
 
 function test_split_top_level(Test t): void {
-    t->equal(split_top_level(`a || b | upper | join(", ") | f("|")`, '|'), [`a || b `, ` upper `, ` join(", ") `, ` f("|")`]);
+    t->equal(split_top_level(`a || b | upper | join(", ") | f("|")`, '|'),
+        [`a || b `, ` upper `, ` join(", ") `, ` f("|")`]);
 }
 
 function test_rename_variable(Test t): void {
-    t->equal(rename_variable(`loop->index + x->loop + "loop" + loops`, "loop", "L"), `L->index + x->loop + "loop" + loops`);
+    t->equal(rename_variable(`loop->index + x->loop + "loop" + loops`, "loop", "L"),
+        `L->index + x->loop + "loop" + loops`);
     t->isTrue(uses_variable("loop->first", "loop"));
     t->isFalse(uses_variable("item->loop", "loop"));
 }

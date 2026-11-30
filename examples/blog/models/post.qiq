@@ -3,7 +3,8 @@ class Author {
 }
 
 class Post {
-    function __construct(public int id, public string title, public string body, public Author author, public string[] tags = []) {}
+    function __construct(public int id, public string title, public string body, public Author author,
+        public string[] tags = []) {}
 
     function url(): string {
         return "/posts/" + to_string(this->id);

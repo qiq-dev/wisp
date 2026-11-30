@@ -14,7 +14,8 @@
 // template overrides. A template that {% extends %} another renders each of
 // its blocks to a string and calls the parent's function with them.
 
-import Template, Node, TextNode, OutputNode, Filter, IfNode, IfBranch, ForNode, SetNode, IncludeNode, BlockNode from "./parser";
+import Template, Node, TextNode, OutputNode, Filter, IfNode, IfBranch, ForNode, SetNode, IncludeNode,
+    BlockNode from "./parser";
 import TemplateError from "./errors";
 import rename_variable, uses_variable, is_ident_char from "./lexer";
 import dirname, path_rel from "std/file";
@@ -145,7 +146,9 @@ class Generator {
         }
         this->importTemplate(t->extendsPath);
         string args = t->extendsArgs == "" ? "" : t->extendsArgs + ", ";
-        this->line(1, "return " + function_name(t->extendsPath) + "(" + args + "wisp_blocks: wisp_b);" + this->at(t->extendsLine));
+        this->line(1,
+            "return " + function_name(t->extendsPath) + "(" + args + "wisp_blocks: wisp_b);"
+            + this->at(t->extendsLine));
     }
 
     private function childBlock(BlockNode block): void {
@@ -335,7 +338,8 @@ class Generator {
     }
 
     private function importTemplate(string path): void {
-        string statement = "import " + function_name(path) + " from \"" + import_path(this->template->file, path) + "\";";
+        string statement = "import " + function_name(path) + " from \""
+            + import_path(this->template->file, path) + "\";";
         if (!in_array(statement, this->imports)) {
             array_push(this->imports, statement);
         }
@@ -391,7 +395,8 @@ function node_uses_loop(Node node): bool {
         return ifNode->elseBody != null && nodes_use_loop(ifNode->elseBody);
     }
     if (node instanceof ForNode forNode) {
-        return uses_variable(forNode->items, "loop") || (forNode->elseBody != null && nodes_use_loop(forNode->elseBody));
+        return uses_variable(forNode->items, "loop")
+            || (forNode->elseBody != null && nodes_use_loop(forNode->elseBody));
     }
     if (node instanceof SetNode set) {
         return uses_variable(set->expression, "loop");

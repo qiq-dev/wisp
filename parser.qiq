@@ -161,7 +161,8 @@ class Parser {
                 } else if (node instanceof TextNode text && trim(text->text) == "") {
                     // Whitespace between blocks.
                 } else {
-                    this->fail(node->line, "a template that extends another can only contain {% block %} tags at the top level");
+                    this->fail(node->line,
+                        "a template that extends another can only contain {% block %} tags at the top level");
                 }
             }
             body = blocks;
@@ -204,12 +205,14 @@ class Parser {
                     this->fail(token->line, "a template can have only one {% params %}");
                 }
                 if (rest == "") {
-                    this->fail(token->line, "{% params %} needs a parameter list, such as {% params User user, Post[] posts %}");
+                    this->fail(token->line,
+                        "{% params %} needs a parameter list, such as {% params User user, Post[] posts %}");
                 }
                 t->params = rest;
             } else if (keyword == "import") {
                 if (rest == "") {
-                    this->fail(token->line, "{% import %} needs names and a path, such as {% import User from \"../models/user\" %}");
+                    this->fail(token->line,
+                        "{% import %} needs names and a path, such as {% import User from \"../models/user\" %}");
                 }
                 array_push(t->imports, "import " + rest + ";");
             } else {
@@ -437,7 +440,8 @@ class Parser {
     // `"path"` or `"path" with (args)`.
     private function parsePathAndArgs(Token token, string keyword): PathAndArgs {
         string rest = tag_rest(token->value);
-        string usage = "expected {% " + keyword + " \"file.wisp\" %} or {% " + keyword + " \"file.wisp\" with (arguments) %}";
+        string usage = "expected {% " + keyword + " \"file.wisp\" %} or {% " + keyword
+            + " \"file.wisp\" with (arguments) %}";
         if (!str_starts_with(rest, "\"")) {
             this->fail(token->line, usage);
         }
@@ -473,7 +477,8 @@ function assignment_index(string text): int {
     int i = 0;
     while (i < n) {
         if (cs[i] == '=') {
-            bool comparison = (i + 1 < n && (cs[i + 1] == '=' || cs[i + 1] == '>')) || (i > 0 && (cs[i - 1] == '!' || cs[i - 1] == '<' || cs[i - 1] == '>' || cs[i - 1] == '='));
+            bool comparison = (i + 1 < n && (cs[i + 1] == '=' || cs[i + 1] == '>'))
+                || (i > 0 && (cs[i - 1] == '!' || cs[i - 1] == '<' || cs[i - 1] == '>' || cs[i - 1] == '='));
             if (!comparison) {
                 return i;
             }

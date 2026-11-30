@@ -177,7 +177,8 @@ function rename_variable(string code, string name, string replacement): string {
             while (j < n && is_ident_char(cs[j])) {
                 j++;
             }
-            if (is_ident_start(c) && substr(code, wordStart, j - wordStart) == name && !after_member_operator(cs, wordStart)) {
+            if (is_ident_start(c) && substr(code, wordStart, j - wordStart) == name
+                && !after_member_operator(cs, wordStart)) {
                 array_push(out, substr(code, start, wordStart - start));
                 array_push(out, replacement);
                 start = j;
@@ -316,7 +317,8 @@ function read_raw(string source, char[] cs, int from, string file, int rawLine, 
             int contentEnd = trimAfter ? end - 1 : end;
             if (trim(substr(source, start, contentEnd - start)) == "endraw") {
                 if (j > from) {
-                    array_push(tokens, new Token(TokenKind::Text, substr(source, from, j - from), 1 + count_newlines(cs, 0, from)));
+                    array_push(tokens,
+                        new Token(TokenKind::Text, substr(source, from, j - from), 1 + count_newlines(cs, 0, from)));
                 }
                 Token endraw = new Token(TokenKind::Tag, "endraw", 1 + count_newlines(cs, 0, j));
                 endraw->trimBefore = trimBefore;

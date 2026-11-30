@@ -1,9 +1,10 @@
 // Builds the example blog's templates, runs the program, and compares the
-// HTML with blog.expected.html. This needs the qiq compiler: set QIQ to its
-// path if `qiq` isn't on PATH.
+// HTML with blog.expected.html; and checks that `qiq fmt` leaves generated
+// code alone, so formatting a project doesn't fight `wisp build`. This needs
+// the qiq compiler: set QIQ to its path if `qiq` isn't on PATH.
 
 import Test from "std/testing";
-import build, BuildResult from "../wisp";
+import build, BuildResult, compile_template from "../wisp";
 import exec, getenv, ProcessResult from "std/os";
 import file_get_contents from "std/file";
 
@@ -18,4 +19,66 @@ function test_example_blog_renders(Test t): void {
     } catch (ProcessException e) {
         t->skip("can't run " + qiq + " (set QIQ to the qiq compiler): " + e->getMessage());
     }
+}
+
+// Templates that use everything the generator writes. qiq fmt would change
+// the code of some (a long line, an expression copied as written), but it
+// leaves files with wisp's `// Code generated ... DO NOT EDIT.` header alone.
+function templates(): string[][] {
+    return [
+        ["users/show.wisp",
+            "{% params User user, int page = 1, string[] tags = [] %}\n{% import User from \"../user\" %}\nHi {{ user->name }}"],
+        ["t.wisp",
+            "{{ name }}{{ html | raw }}{{ tags | join(\", \") | upper }}{{ bio | default(\"\") }}{{ \"%d\" | format(n) }}"],
+        ["t.wisp",
+            "{{ title | slugify }}{{ q | url_encode }}{{ price | number_format(2) }}{{ text | trim | lower | nl2br }}"],
+        ["t.wisp", "{% if a && b || c %}A{% elseif b %}B{% else if c %}C{% else %}D{% endif %}"],
+        ["t.wisp",
+            "{% for a in as %}{{ loop->index }}{% for k, v in bs %}{{ loop->first }}{{ k }}{% endfor %}{{ loop->last }}{% endfor %}"],
+        ["t.wisp",
+            "{% for x in xs %}{{ x }}{% else %}none{% endfor %}{% set total = a+b %}{% set string label = \"x\" %}"],
+        ["users/list.wisp", "{% include \"partials/card.wisp\" with (post, true) %}{% include \"./row.wisp\" %}"],
+        ["layout.wisp",
+            "{% params string title %}<title>{% block title %}{{ title }}{% endblock %}</title>{% block body %}{% endblock %}"],
+        ["home.wisp",
+            "{% extends \"layout.wisp\" with (\"Home\") %}\n{% block title %}Hi{% endblock %}\n{% block body %}<p>Body</p>{% endblock %}\n"],
+        ["long.wisp",
+            "{% params string firstName, string lastName, string emailAddress, string streetAddress, string city, string country %}"
+            + "{{ firstName + \" \" + lastName + \" <\" + emailAddress + \">, \" + streetAddress + \", \" + city + \", \" + country + \" (\" + city + \")\" }}"
+            + "{% if firstName != \"\" && lastName != \"\" && emailAddress != \"\" && streetAddress != \"\" && city != \"\" && country != \"\" %}ok{% endif %}"
+            + "{% include \"partials/address_card.wisp\" with (firstName, lastName, emailAddress, streetAddress, city, country, true) %}"]
+    ];
+}
+
+function test_qiq_fmt_leaves_generated_code_alone(Test t): void {
+    string qiq = getenv("QIQ") ?? "qiq";
+    try {
+        foreach (templates() as template) {
+            string code = compile_template(template[1], template[0]);
+            ProcessResult formatted = exec([qiq, "fmt", "--stdin"], input: code);
+            if (str_contains(formatted->stderr, "unknown command")) {
+                t->skip(qiq + " has no fmt command");
+                return;
+            }
+            t->equal(formatted->stderr, "");
+            if (formatted->stdout != code) {
+                t->fail(template[0] + ": qiq fmt changes the generated code:\n"
+                    + first_difference(code, formatted->stdout));
+            }
+        }
+    } catch (ProcessException e) {
+        t->skip("can't run " + qiq + " (set QIQ to the qiq compiler): " + e->getMessage());
+    }
+}
+
+/** The first line where `a` and `b` differ, as written in each. */
+function first_difference(string a, string b): string {
+    string[] left = explode("\n", a);
+    string[] right = explode("\n", b);
+    int i = 0;
+    while (i < len(left) && i < len(right) && left[i] == right[i]) {
+        i++;
+    }
+    return "generated: " + (i < len(left) ? left[i] : "(end)") + "\nformatted: "
+        + (i < len(right) ? right[i] : "(end)");
 }

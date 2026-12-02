@@ -20,7 +20,7 @@ Usage:
 
 function report(BuildResult result): void {
     foreach (result->written as path) {
-        print("wrote " + path);
+        println("wrote " + path);
     }
     File stderr = File::stderr();
     foreach (result->errors as message) {
@@ -30,7 +30,7 @@ function report(BuildResult result): void {
     if (failed > 0) {
         stderr->write(f"wisp: {failed} error(s)\n");
     } else if (len(result->written) == 0) {
-        print(f"{result->templates} template(s) up to date");
+        println(f"{result->templates} template(s) up to date");
     }
 }
 
@@ -59,12 +59,12 @@ if (command == "build") {
         File::stderr()->write(root + ": not a directory\n");
         exit(1);
     }
-    print("watching " + root + " (Ctrl-C to stop)");
+    println("watching " + root + " (Ctrl-C to stop)");
     watch(root);
 } else if (command == "version") {
-    print("wisp 0.1.0");
+    println("wisp 0.1.0");
 } else if (command == "help" || command == "-h" || command == "--help") {
-    print(usage());
+    println(usage());
 } else {
     File::stderr()->write("wisp: unknown command \"" + command + "\"\n\n" + usage() + "\n");
     exit(2);

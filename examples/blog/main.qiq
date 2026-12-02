@@ -11,15 +11,15 @@ Post[] posts = [
 ];
 
 if (len(argv()) > 1 && argv()[1] == "print") {
-    print(render_posts_index(posts, "hello"));
-    print(render_posts_index([]));
-    print(render_posts_show(posts[0], {"views" => 42, "likes" => 7}));
+    println(render_posts_index(posts, "hello"));
+    println(render_posts_index([]));
+    println(render_posts_show(posts[0], {"views" => 42, "likes" => 7}));
 } else {
     Router router = new Router();
     router->handle("GET /", function(Request r, ResponseWriter w): void {
         w->header("Content-Type", "text/html; charset=utf-8");
         w->write(render_posts_index(posts, r->query("q") ?? ""));
     });
-    print("listening on http://localhost:8080");
+    println("listening on http://localhost:8080");
     http_serve(":8080", router->handler());
 }

@@ -17,7 +17,7 @@ if (len(argv()) > 1 && argv()[1] == "print") {
 } else {
     Router router = new Router();
     router->handle("GET /", function(Request r, ResponseWriter w): void {
-        w->header("Content-Type", "text/html; charset=utf-8");
+        w->setHeader("Content-Type", "text/html; charset=utf-8");
         w->write(render_posts_index(posts, r->query("q") ?? ""));
     });
     println("listening on http://localhost:8080");

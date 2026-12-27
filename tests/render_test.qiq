@@ -10,7 +10,7 @@ import file_get_contents from "std/file";
 
 function test_example_blog_renders(Test t): void {
     BuildResult result = build("../examples/blog/templates");
-    t->equal(implode("\n", result->errors), "");
+    t->equal(implode(result->errors, "\n"), "");
     string qiq = getenv("QIQ") ?? "qiq";
     try {
         ProcessResult run = exec([qiq, "run", "main.qiq", "print"], cwd: "../examples/blog");
@@ -58,7 +58,6 @@ function test_qiq_fmt_leaves_generated_code_alone(Test t): void {
             ProcessResult formatted = exec([qiq, "fmt", "--stdin"], input: code);
             if (str_contains(formatted->stderr, "unknown command")) {
                 t->skip(qiq + " has no fmt command");
-                return;
             }
             t->equal(formatted->stderr, "");
             if (formatted->stdout != code) {
@@ -73,8 +72,8 @@ function test_qiq_fmt_leaves_generated_code_alone(Test t): void {
 
 /** The first line where `a` and `b` differ, as written in each. */
 function first_difference(string a, string b): string {
-    string[] left = explode("\n", a);
-    string[] right = explode("\n", b);
+    string[] left = explode(a, "\n");
+    string[] right = explode(b, "\n");
     int i = 0;
     while (i < len(left) && i < len(right) && left[i] == right[i]) {
         i++;

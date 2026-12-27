@@ -84,7 +84,7 @@ function build(string root): BuildResult {
         try {
             Template template = parse(tokenize(file_get_contents(path_join(root, path)), path), path);
             string name = function_name(path);
-            if (map_key_exists(name, functionOwners)) {
+            if (map_key_exists(functionOwners, name)) {
                 throw new TemplateError(path, 1,
                     "its render function " + name + " has the same name as " + functionOwners[name]
                     + "'s; rename one of them");
@@ -132,7 +132,7 @@ function under(string root, string path): string {
 function check_references(Template template, map[string, Template] templates, string[] paths): void {
     int i = 0;
     foreach (template->includes as included) {
-        if (!in_array(included, paths)) {
+        if (!in_array(paths, included)) {
             throw new TemplateError(template->file, template->includeLines[i],
                 "included template \"" + included + "\" not found");
         }
@@ -141,12 +141,12 @@ function check_references(Template template, map[string, Template] templates, st
     if (template->extendsPath == null) {
         return;
     }
-    if (!in_array(template->extendsPath, paths)) {
+    if (!in_array(paths, template->extendsPath)) {
         throw new TemplateError(template->file, template->extendsLine,
             "parent template \"" + template->extendsPath + "\" not found");
     }
     // A parent that failed to parse has already been reported.
-    if (map_key_exists(template->extendsPath, templates)) {
+    if (map_key_exists(templates, template->extendsPath)) {
         Template parentTemplate = templates[template->extendsPath];
         if (!parentTemplate->hasBlocks() && parentTemplate->extendsPath == null) {
             throw new TemplateError(template->file, template->extendsLine,

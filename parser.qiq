@@ -39,7 +39,7 @@ class IfBranch {
 
 class IfNode extends Node {
     public IfBranch[] branches = [];
-    public Node[] elseBody = null;
+    public ?(Node[]) elseBody = null;
 
     function __construct(int line) {
         parent::__construct(line);
@@ -48,10 +48,10 @@ class IfNode extends Node {
 
 class ForNode extends Node {
     public Node[] body = [];
-    public Node[] elseBody = null;
+    public ?(Node[]) elseBody = null;
 
     // key is null for {% for value in items %}.
-    function __construct(int line, public string key, public string value, public string items) {
+    function __construct(int line, public ?string key, public string value, public string items) {
         parent::__construct(line);
     }
 }
@@ -84,7 +84,7 @@ class Template {
     public string params = "";
     public string[] imports = [];
     // The parent template's path from the template root, or null.
-    public string extendsPath = null;
+    public ?string extendsPath = null;
     public string extendsArgs = "";
     public int extendsLine = 0;
     public Node[] body = [];
@@ -251,7 +251,7 @@ class Parser {
                 continue;
             }
             string keyword = tag_keyword(token->value);
-            if (in_array(keyword, ends)) {
+            if (in_array(ends, keyword)) {
                 return nodes;
             }
             if (keyword == "if") {
@@ -274,7 +274,7 @@ class Parser {
                 this->pos++;
             } else if (keyword == "params" || keyword == "import" || keyword == "extends") {
                 this->fail(token->line, "{% " + keyword + " %} must come before the rest of the template");
-            } else if (in_array(keyword, ["elseif", "else", "endif", "endfor", "endblock"])) {
+            } else if (in_array(["elseif", "else", "endif", "endfor", "endblock"], keyword)) {
                 this->fail(token->line, "unexpected {% " + keyword + " %}");
             } else if (keyword == "") {
                 this->fail(token->line, "empty tag {% %}");
@@ -365,10 +365,10 @@ class Parser {
         if (at < 0) {
             this->fail(opening->line, "expected {% for item in items %} or {% for key, value in items %}");
         }
-        string[] names = explode(",", substr(rest, 0, at));
+        string[] names = explode(substr(rest, 0, at), ",");
         string items = trim(substr(rest, at + 4));
-        string key = null;
-        string value = null;
+        ?string key = null;
+        string value = "";
         if (len(names) == 1) {
             value = trim(names[0]);
         } else if (len(names) == 2) {
@@ -404,7 +404,7 @@ class Parser {
         }
         string target = trim(substr(rest, 0, at));
         string expression = trim(substr(rest, at + 1));
-        string[] words = explode(" ", target);
+        string[] words = explode(target, " ");
         if (!is_identifier(words[len(words) - 1]) || expression == "") {
             this->fail(token->line, "expected {% set name = value %}");
         }
@@ -419,7 +419,7 @@ class Parser {
         if (this->controlDepth > 0) {
             this->fail(opening->line, "{% block " + name + " %} can't be inside {% if %} or {% for %}");
         }
-        if (in_array(name, this->template->blockNames)) {
+        if (in_array(this->template->blockNames, name)) {
             this->fail(opening->line, "block \"" + name + "\" is defined twice");
         }
         array_push(this->template->blockNames, name);

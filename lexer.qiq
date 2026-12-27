@@ -188,7 +188,7 @@ function rename_variable(string code, string name, string replacement): string {
         j++;
     }
     array_push(out, substr(code, start));
-    return implode("", out);
+    return implode(out, "");
 }
 
 // Whether `name` occurs in qiq code as a variable (see rename_variable).
@@ -404,8 +404,8 @@ function apply_whitespace_control(Token[] tokens): void {
             continue;
         }
         int index = k - 1;
-        Token previous = index > 0 ? tokens[index - 1] : null;
-        Token next = index + 1 < count ? tokens[index + 1] : null;
+        ?Token previous = index > 0 ? tokens[index - 1] : null;
+        ?Token next = index + 1 < count ? tokens[index + 1] : null;
         // Only a tag between two texts (or the file's start or end) can
         // stand alone on its line.
         if (previous != null && previous->kind != TokenKind::Text) {

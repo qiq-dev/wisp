@@ -41,7 +41,7 @@ function test_output_is_escaped_unless_raw(Test t): void {
 function test_filters(Test t): void {
     string code = compile_template(`{{ tags | join(", ") | upper }}{{ bio | default("") }}{{ "%d" | format(n) }}{{ title | slugify }}{{ q | url_encode }}`,
         "t.wisp");
-    t->isTrue(str_contains(code, `strtoupper(implode(", ", (tags)))`));
+    t->isTrue(str_contains(code, `strtoupper(implode((tags), ", "))`));
     t->isTrue(str_contains(code, `((bio) ?? "")`));
     t->isTrue(str_contains(code, `sprintf(("%d"), n)`));
     t->isTrue(str_contains(code, `slugify((title))`));
@@ -99,7 +99,7 @@ function test_layout_blocks(Test t): void {
         "layout.wisp");
     t->isTrue(str_contains(code,
         "function render_layout(string title, map[string, string] wisp_blocks = {}): string {"));
-    t->isTrue(str_contains(code, "if (map_key_exists(\"title\", wisp_blocks)) {"));
+    t->isTrue(str_contains(code, "if (map_key_exists(wisp_blocks, \"title\")) {"));
 }
 
 function test_extends(Test t): void {
@@ -107,7 +107,7 @@ function test_extends(Test t): void {
         "home.wisp");
     t->isTrue(str_contains(code, "import render_layout from \"./layout.qiq\";"));
     t->isTrue(str_contains(code, "function render_home(map[string, string] wisp_blocks = {}): string {"));
-    t->isTrue(str_contains(code, "if (!map_key_exists(\"title\", wisp_b)) {"));
+    t->isTrue(str_contains(code, "if (!map_key_exists(wisp_b, \"title\")) {"));
     t->isTrue(str_contains(code, "return render_layout(\"Home\", wisp_blocks: wisp_b);"));
 }
 

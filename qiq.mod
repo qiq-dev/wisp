@@ -1,3 +1,3 @@
 module github.com/qiq-dev/wisp
 
-qiq 0.6
+qiq 1.0

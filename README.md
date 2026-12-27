@@ -94,9 +94,9 @@ A null string prints as `null`, as in a qiq f-string. Use `| default("")` for va
 | `upper`, `lower`, `capitalize` | `strtoupper`, `strtolower`, `ucfirst` |
 | `trim`, `trim(chars)` | `trim(value)` |
 | `length` | `len(value)` |
-| `join(sep)` | `implode(sep, value)` |
+| `join(sep)` | `implode(value, sep)` |
 | `default(fallback)` | `value ?? fallback` |
-| `replace(search, with)` | `str_replace(search, with, value)` |
+| `replace(search, with)` | `str_replace(value, search, with)` |
 | `format(args...)` | `sprintf(value, args...)`, as in `{{ "%05d" \| format(n) }}` |
 | `json` | `json_encode(value)` |
 | `url_encode` | `rawurlencode(value)` |
@@ -208,7 +208,7 @@ function render_hello(string name): string {
     wisp_v1 = strtoupper((name)); // hello.wisp:2
     array_push(wisp_out, htmlspecialchars(f"{wisp_v1}"));
     array_push(wisp_out, "</p>\n");
-    return implode("", wisp_out);
+    return implode(wisp_out, "");
 }
 ```
 
